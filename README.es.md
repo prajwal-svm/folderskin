@@ -14,10 +14,7 @@
 
 **Dale un aspecto a cualquier carpeta.**
 
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset="docs/images/folder-cycle-dark.gif" />
-  <img src="docs/images/folder-cycle.gif" alt="Una misma carpeta se prueba doce aspectos, uno tras otro: un monte Fuji de papel recortado, La noche estrellada, pop art, acuarela, un cartel de viaje y más" width="360" />
-</picture>
+<img src="docs/images/hero.jpg" alt="Imagen principal de FolderSkin: aspectos de carpetas personalizados alrededor del titular de FolderSkin y el botón de descarga para macOS" width="100%" />
 
 Tus mejores recuerdos viven en la misma carpeta sin gracia que tus viejos papeles. FolderSkin le da a
 cada carpeta un aspecto que va con lo que guarda: un fotograma de cine a la hora dorada para las

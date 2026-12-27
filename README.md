@@ -14,10 +14,7 @@ English · [简体中文](README.zh-CN.md) · [日本語](README.ja.md) · [한�
 
 **Give any folder a skin.**
 
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset="docs/images/folder-cycle-dark.gif" />
-  <img src="docs/images/folder-cycle.gif" alt="One folder trying on twelve skins in turn: a paper cut Mount Fuji, The Starry Night, pop art, watercolour, a travel poster and more" width="360" />
-</picture>
+<img src="docs/images/hero.jpg" alt="FolderSkin hero: custom folder skins surrounding the FolderSkin headline and macOS download button" width="100%" />
 
 Your best memories wear the same plain folder as your old paperwork. FolderSkin gives every folder a
 skin that feels like what's inside it: a golden-hour film still for summer photos, a vintage travel

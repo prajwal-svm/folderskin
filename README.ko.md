@@ -14,10 +14,7 @@
 
 **어떤 폴더에든 스킨을 입혀 보세요.**
 
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset="docs/images/folder-cycle-dark.gif" />
-  <img src="docs/images/folder-cycle.gif" alt="폴더 하나가 스킨 12가지를 차례로 입어 보는 모습. 종이 공예 후지산, 별이 빛나는 밤, 팝아트, 수채화, 여행 포스터 등" width="360" />
-</picture>
+<img src="docs/images/hero.jpg" alt="FolderSkin 히어로 이미지: FolderSkin 제목과 macOS 다운로드 버튼을 둘러싼 커스텀 폴더 스킨" width="100%" />
 
 가장 소중한 추억도 오래된 서류와 똑같이 밋밋한 폴더에 들어 있어요. FolderSkin은 모든 폴더에 안에 든 것과 어울리는 스킨을 입혀 줘요. 여름 사진에는 골든 아워의 영화 스틸을, 여행에는 빈티지 여행 포스터를, 영상 프로젝트에는 팝 아트를, 생일에는 부드러운 파스텔을요. 폴더를 창에 끌어다 놓고, 스킨을 미리 입혀 보고, 마음에 드는 걸 적용하면 끝이에요. 무료 커뮤니티 팩에서 고르거나, 내 사진을 쓰거나, 색이나 단어, 이모지로 직접 디자인할 수 있고, 원하는 스타일을 설명해서 AI에게 그려 달라고 할 수도 있어요.
 

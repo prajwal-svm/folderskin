@@ -14,10 +14,7 @@
 
 **Habillez n'importe quel dossier.**
 
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset="docs/images/folder-cycle-dark.gif" />
-  <img src="docs/images/folder-cycle.gif" alt="Un même dossier essaie douze habillages l'un après l'autre : un mont Fuji en papier découpé, La Nuit étoilée, du pop art, de l'aquarelle, une affiche de voyage et d'autres encore" width="360" />
-</picture>
+<img src="docs/images/hero.jpg" alt="Image principale de FolderSkin : habillages de dossiers personnalisés autour du titre FolderSkin et du bouton de téléchargement macOS" width="100%" />
 
 Vos plus beaux souvenirs dorment dans le même dossier terne que vos vieilles paperasses. FolderSkin
 donne à chaque dossier un habillage à l'image de ce qu'il contient : un plan de cinéma à l'heure dorée pour

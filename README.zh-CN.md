@@ -14,10 +14,7 @@
 
 **给任何文件夹换上皮肤。**
 
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset="docs/images/folder-cycle-dark.gif" />
-  <img src="docs/images/folder-cycle.gif" alt="同一个文件夹依次试穿十二款皮肤：纸艺富士山、《星月夜》、波普艺术、水彩、旅行海报等" width="360" />
-</picture>
+<img src="docs/images/hero.jpg" alt="FolderSkin 主视觉：围绕 FolderSkin 标题和 macOS 下载按钮的自定义文件夹皮肤展示" width="100%" />
 
 你最珍贵的回忆，和那堆旧文件用着同一款平平无奇的文件夹图标。FolderSkin 给每个文件夹换上与内容相称的皮肤：夏天的照片配一帧黄金时刻的电影剧照，旅行配一张复古旅行海报，视频项目配波普艺术，生日配柔和的马卡龙色。把文件夹拖进窗口，试穿几款皮肤，再把最喜欢的那款应用上去。皮肤可以从免费的社区皮肤包里挑，也可以用你自己的照片，或者从一种颜色、一个词、一个 emoji 出发自己设计，还可以随便描述一种风格，交给 AI 来画。
 
