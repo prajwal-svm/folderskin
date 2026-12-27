@@ -12,6 +12,10 @@
     "system": "운영체제나 앱에 속한 폴더예요. 내 폴더 중 하나를 고르세요",
     "notFolder": "{{path}} 경로는 폴더가 아니에요",
     "macosRefused": "macOS가 이 폴더의 아이콘 변경을 거부했어요(쓰기가 가능한 폴더인가요?)",
+    "iconFile": "폴더의 아이콘 파일을 바꾸지 못했어요: {{reason}}",
+    "folderFile": "폴더의 {{file}} 파일을 바꾸지 못했어요: {{reason}}",
+    "mark": "폴더에 자체 아이콘이 있다는 표시를 하지 못했어요: {{reason}}",
+    "noFolderIcons": "이 드라이브는 폴더의 자체 아이콘을 표시할 수 없어요. Google Drive라면 설정에서 파일 스트리밍(Stream files) 대신 파일 미러링(Mirror files)을 선택하세요. 그러면 폴더가 이 컴퓨터에 보관돼요",
     "unsupported": "이 운영체제에서는 폴더 사용자 지정 아이콘을 지원하지 않아요",
     "pathGone": "그 경로는 더 이상 없어요"
   },

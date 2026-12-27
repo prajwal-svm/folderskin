@@ -12,6 +12,10 @@
     "system": "that folder belongs to the operating system or an app. Pick one of your own folders",
     "notFolder": "{{path}} is not a folder",
     "macosRefused": "macOS refused to change this folder's icon (is it writable?)",
+    "iconFile": "couldn't change the folder's icon file: {{reason}}",
+    "folderFile": "couldn't change the folder's {{file}}: {{reason}}",
+    "mark": "couldn't mark the folder as one with its own icon: {{reason}}",
+    "noFolderIcons": "this drive can't show a folder's own icon. If it's Google Drive, choose Mirror files instead of Stream files in its settings, which keeps your folders on this computer",
     "unsupported": "custom folder icons are not supported on this OS",
     "pathGone": "that path doesn't exist any more"
   },

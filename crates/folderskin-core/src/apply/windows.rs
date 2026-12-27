@@ -509,7 +509,7 @@ mod imp {
         decode_ini, desktop_ini_contents, desktop_ini_without_ours, encode_ini, ico_file_name,
         our_icon_files, was_before, would_revert, Before, IniEncoding, Show, INI_NAME,
     };
-    use crate::apply::paths::write_atomic;
+    use crate::apply::paths::{failed, remove, write_over};
     use crate::apply::ApplyError;
     use std::ffi::{c_void, OsStr};
     use std::os::windows::ffi::OsStrExt;
@@ -556,7 +556,13 @@ mod imp {
     /// A `desktop.ini` that was there before keeps its own read-only, archive and indexing
     /// attributes, so a revert can hand them back, and is written back as it was written: UTF-16
     /// stays UTF-16. One that can't be read as either is refused before anything in the folder
-    /// changes, and a write that fails part-way takes back what it did.
+    /// changes, and an apply that fails part-way takes back what it did.
+    ///
+    /// A folder that can't be marked for Explorer is refused before anything is written
+    /// ([`check_markable`]): Google Drive's streamed drive (issue 73) drops the marks, and is left
+    /// with a `desktop.ini` nothing can open or delete by one renamed into place. Elsewhere the ini
+    /// is written into where a program has it open ([`write_over`]), and hiding the two files,
+    /// which only keeps them out of sight, may fail.
     ///
     /// With [`Show::Now`] Explorer is asked to read the new ini before it's told the folder
     /// changed ([`show_now`]), so the redraw that follows draws the new icon rather than the plain
@@ -567,6 +573,7 @@ mod imp {
         let ico = folder.join(&name);
         let ini = folder.join(INI_NAME);
         let existing = read_ini(&ini)?;
+        check_markable(folder)?;
         let ini_attributes = attributes(&ini);
         let had_ico = ico.exists();
 
@@ -590,24 +597,38 @@ mod imp {
         let before = text
             .and_then(was_before)
             .unwrap_or_else(|| marks_now(folder));
-        let written = write_atomic(&ico, ico_bytes).and_then(|()| {
-            write_atomic(
-                &ini,
-                &encode_ini(&desktop_ini_contents(text, &name, before), encoding),
-            )
-        });
-        if let Err(e) = written {
+        let contents = encode_ini(&desktop_ini_contents(text, &name, before), encoding);
+        let put_on = || -> Result<(), ApplyError> {
+            write_over(&ico, ico_bytes).map_err(|e| failed(folder, e, ApplyError::IconFile))?;
+            write_over(&ini, &contents).map_err(|e| failed(folder, e, ini_step))?;
+            check_kept(&ini, &contents)?;
+            mark(folder, before)
+        };
+        if let Err(e) = put_on() {
             // Nothing half-done is left: the icon file goes unless it was there already, and the
-            // ini gets its attributes back.
+            // ini is as it was, attributes and all.
             if had_ico {
                 let _ = hide(&ico);
             } else {
                 let _ = std::fs::remove_file(&ico);
             }
+            let now = std::fs::read(&ini).ok();
+            match &existing {
+                Some((text, encoding)) => {
+                    let theirs = encode_ini(text, *encoding);
+                    if now.as_ref() != Some(&theirs) {
+                        let _ = write_over(&ini, &theirs);
+                    }
+                }
+                None if now.as_ref() == Some(&contents) => {
+                    let _ = std::fs::remove_file(&ini);
+                }
+                None => {}
+            }
             if let Some(was) = ini_attributes {
                 let _ = set_attributes(&ini, was);
             }
-            return Err(e.into());
+            return Err(e);
         }
 
         for stale in text.map(our_icon_files).unwrap_or_default() {
@@ -618,14 +639,78 @@ mod imp {
             }
         }
 
-        hide(&ico)?;
-        hide_keeping(&ini, ini_attributes)?;
-        set_customized(folder, true, before)?;
+        let _ = hide(&ico);
+        let _ = hide_keeping(&ini, ini_attributes);
         if !(show == Show::Now && show_now(folder)) {
             redraw_later(folder);
         }
         notify(folder);
         Ok(())
+    }
+
+    /// Refuses a folder on a drive that won't keep either of the marks that make Explorer read its
+    /// `desktop.ini`: whatever is written there, the folder goes on showing the plain icon.
+    ///
+    /// A drive can say it has marked a folder when it hasn't, as Google Drive's streamed one does,
+    /// so the marks are put on, looked at, and taken off again until the ini is in place. A folder
+    /// marked already is on a drive that keeps them.
+    fn check_markable(folder: &Path) -> Result<(), ApplyError> {
+        let Some(was) = attributes(folder) else {
+            let e = std::io::Error::last_os_error();
+            return Err(failed(folder, e, ApplyError::Mark));
+        };
+        if was & MARKS != 0 {
+            return Ok(());
+        }
+        set_attributes(folder, was | MARKS).map_err(|e| failed(folder, e, ApplyError::Mark))?;
+        let kept = marks_now(folder) != Before::default();
+        let _ = set_attributes(folder, was);
+        if kept {
+            Ok(())
+        } else {
+            Err(no_folder_icons())
+        }
+    }
+
+    /// A failure to change the `desktop.ini`, as the step it is.
+    fn ini_step(e: std::io::Error) -> ApplyError {
+        ApplyError::FolderFile(INI_NAME, e)
+    }
+
+    /// Checks that `ini` holds the `contents` just written: a drive that keeps a `desktop.ini` of
+    /// its own can say it took one. One that can't be read just now, with another program holding
+    /// it, isn't that.
+    fn check_kept(ini: &Path, contents: &[u8]) -> Result<(), ApplyError> {
+        let kept = match std::fs::read(ini) {
+            Ok(now) => now == contents,
+            Err(e) => e.kind() != std::io::ErrorKind::NotFound,
+        };
+        if kept {
+            Ok(())
+        } else {
+            Err(no_folder_icons())
+        }
+    }
+
+    /// Why no folder on this drive can wear a skin, and what to do about the drive it's likeliest
+    /// to be.
+    fn no_folder_icons() -> ApplyError {
+        ApplyError::Refused(
+            "this drive can't show a folder's own icon. If it's Google Drive, choose Mirror files \
+             instead of Stream files in its settings, which keeps your folders on this computer"
+                .into(),
+        )
+    }
+
+    /// [`set_customized`] on, which may fail when the folder has one of the two marks already:
+    /// either makes Explorer read its `desktop.ini`.
+    fn mark(folder: &Path, before: Before) -> Result<(), ApplyError> {
+        match set_customized(folder, true, before) {
+            Err(e) if marks_now(folder) == Before::default() => {
+                Err(failed(folder, e, ApplyError::Mark))
+            }
+            _ => Ok(()),
+        }
     }
 
     /// Makes Explorer read `folder`'s `desktop.ini` again now, so the icon [`apply`] just wrote
@@ -681,7 +766,7 @@ mod imp {
         let intact = std::fs::read(&ini).is_ok_and(|now| now == written);
         if !intact {
             clear_attributes(&ini);
-            let _ = write_atomic(&ini, &written);
+            let _ = write_over(&ini, &written);
         }
         for (path, was) in [(ini.as_path(), ini_was), (folder, folder_was)] {
             if let Some(was) = was.filter(|&was| attributes(path) != Some(was)) {
@@ -731,14 +816,15 @@ mod imp {
             match desktop_ini_without_ours(&existing) {
                 None => {
                     clear_attributes(&ini);
-                    std::fs::remove_file(&ini)?;
+                    remove(&ini).map_err(|e| failed(folder, e, ini_step))?;
                     touched = true;
                 }
                 Some(left) if left != existing => {
                     let kept = attributes(&ini);
                     clear_attributes(&ini);
-                    write_atomic(&ini, &encode_ini(&left, encoding))?;
-                    hide_keeping(&ini, kept)?;
+                    write_over(&ini, &encode_ini(&left, encoding))
+                        .map_err(|e| failed(folder, e, ini_step))?;
+                    let _ = hide_keeping(&ini, kept);
                     touched = true;
                 }
                 // Nothing of ours in it; leave the file and its attributes untouched.
@@ -750,7 +836,7 @@ mod imp {
             let ico = folder.join(name);
             if ico.is_file() {
                 clear_attributes(&ico);
-                std::fs::remove_file(&ico)?;
+                remove(&ico).map_err(|e| failed(folder, e, ApplyError::IconFile))?;
                 touched = true;
             }
         }
@@ -770,14 +856,14 @@ mod imp {
     }
 
     /// Marks `path` hidden and system, the way Windows marks its own `desktop.ini`.
-    fn hide(path: &Path) -> Result<(), ApplyError> {
+    fn hide(path: &Path) -> std::io::Result<()> {
         set_attributes(path, FILE_ATTRIBUTE_HIDDEN | FILE_ATTRIBUTE_SYSTEM)
     }
 
     /// Marks `path` hidden and system as [`hide`] does, keeping the read-only, archive and
     /// indexing attributes it had in `before` (read before it was cleared to be written). A file
     /// that wasn't there before gets hidden and system alone.
-    fn hide_keeping(path: &Path, before: Option<u32>) -> Result<(), ApplyError> {
+    fn hide_keeping(path: &Path, before: Option<u32>) -> std::io::Result<()> {
         const KEPT: u32 =
             FILE_ATTRIBUTE_READONLY | FILE_ATTRIBUTE_ARCHIVE | FILE_ATTRIBUTE_NOT_CONTENT_INDEXED;
         let kept = before.unwrap_or(0) & KEPT;
@@ -791,12 +877,16 @@ mod imp {
         }
     }
 
-    fn set_attributes(path: &Path, attributes: u32) -> Result<(), ApplyError> {
+    fn set_attributes(path: &Path, attributes: u32) -> std::io::Result<()> {
+        #[cfg(test)]
+        if crate::apply::paths::virtual_drive::drops_marks() && path.is_dir() {
+            return Ok(());
+        }
         let path_w = wide(path.as_os_str());
         // SAFETY: `path_w` is a NUL-terminated UTF-16 buffer that outlives the call.
         let ok = unsafe { SetFileAttributesW(path_w.as_ptr(), attributes) };
         if ok == 0 {
-            return Err(ApplyError::Io(std::io::Error::last_os_error()));
+            return Err(std::io::Error::last_os_error());
         }
         Ok(())
     }
@@ -811,9 +901,9 @@ mod imp {
     ///
     /// The other attributes are kept as they were: this reads what is there and changes only
     /// these two bits, so a folder does not lose its archive bit or anything else to an apply.
-    fn set_customized(folder: &Path, on: bool, before: Before) -> Result<(), ApplyError> {
+    fn set_customized(folder: &Path, on: bool, before: Before) -> std::io::Result<()> {
         let Some(current) = attributes(folder) else {
-            return Err(ApplyError::Io(std::io::Error::last_os_error()));
+            return Err(std::io::Error::last_os_error());
         };
         let next = if on {
             current | MARKS
@@ -1092,6 +1182,7 @@ mod imp {
     #[cfg(test)]
     mod tests {
         use super::*;
+        use crate::apply::paths::virtual_drive::{self, Drive};
         use crate::apply::tempfile_dir;
 
         /// A picture's worth of icon bytes; `apply` only names and writes them.
@@ -1115,6 +1206,150 @@ mod imp {
             assert!(!folder.join(ico_file_name(ICO)).exists());
             for name in ["folderskin.ico", "folderskin-0123456789abcdef.ico"] {
                 assert_eq!(std::fs::read(folder.join(name)).unwrap(), b"mine", "{name}");
+            }
+        }
+
+        /// Issue 73: Google Drive's streamed drive. It loses the ini and drops the marks, so the
+        /// apply used to stop at hiding a file that wasn't there, with "The system cannot find the
+        /// file specified" and an icon file left behind. Now it says so before it writes anything.
+        #[test]
+        fn a_folder_on_google_drive_is_refused_before_anything_is_written() {
+            for theirs in [None, Some("[.ShellClassInfo]\r\nInfoTip=hi\r\n")] {
+                let folder = tempfile_dir();
+                let ini = folder.join(INI_NAME);
+                if let Some(theirs) = theirs {
+                    std::fs::write(&ini, theirs).unwrap();
+                }
+                let before = (left_in(&folder), attributes(&ini));
+                let e = virtual_drive::with(Drive::Google, || apply(&folder, ICO, Show::Now))
+                    .unwrap_err();
+                assert!(matches!(e, ApplyError::Refused(_)), "{e:?}");
+                assert!(e.to_string().contains("Mirror files"), "{e}");
+                assert_eq!((left_in(&folder), attributes(&ini)), before);
+                assert_eq!(std::fs::read_to_string(&ini).ok().as_deref(), theirs);
+            }
+        }
+
+        /// Trying the marks out leaves a folder that keeps them as it was.
+        #[test]
+        fn a_folder_that_can_be_marked_is_not_marked_by_asking() {
+            let folder = tempfile_dir();
+            for was in [
+                FILE_ATTRIBUTE_HIDDEN,
+                FILE_ATTRIBUTE_READONLY,
+                FILE_ATTRIBUTE_SYSTEM,
+            ] {
+                set_attributes(&folder, was).unwrap();
+                let before = attributes(&folder);
+                check_markable(&folder).unwrap();
+                assert_eq!(attributes(&folder), before);
+            }
+            set_attributes(&folder, FILE_ATTRIBUTE_NORMAL).unwrap();
+        }
+
+        /// The names of the files in `folder`, and its attributes.
+        fn left_in(folder: &Path) -> (Vec<String>, Option<u32>) {
+            let mut names: Vec<String> = std::fs::read_dir(folder)
+                .unwrap()
+                .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+                .collect();
+            names.sort();
+            (names, attributes(folder))
+        }
+
+        #[test]
+        fn a_drive_that_wont_take_an_ini_is_named_and_the_folder_left_as_it_was() {
+            for (drive, says) in [
+                (
+                    Drive::CantWrite(5),
+                    "couldn't change the folder's desktop.ini: ",
+                ),
+                (Drive::Loses, "can't show a folder's own icon"),
+            ] {
+                for theirs in [None, Some("[.ShellClassInfo]\r\nInfoTip=hi\r\n")] {
+                    let folder = tempfile_dir();
+                    let ini = folder.join(INI_NAME);
+                    let was = FILE_ATTRIBUTE_HIDDEN | FILE_ATTRIBUTE_SYSTEM;
+                    if let Some(theirs) = theirs {
+                        std::fs::write(&ini, theirs).unwrap();
+                        set_attributes(&ini, was).unwrap();
+                    }
+                    let before = left_in(&folder);
+                    let e = virtual_drive::with(drive, || apply(&folder, ICO, Show::Now))
+                        .unwrap_err()
+                        .to_string();
+                    assert!(e.contains(says), "{drive:?}: {e}");
+                    assert_eq!(left_in(&folder), before, "{drive:?}");
+                    assert_eq!(std::fs::read_to_string(&ini).ok().as_deref(), theirs);
+                    if ini.exists() {
+                        assert_eq!(attributes(&ini), Some(was));
+                        set_attributes(&ini, FILE_ATTRIBUTE_NORMAL).unwrap();
+                    }
+                }
+            }
+        }
+
+        /// A sync client reading the ini without letting it be deleted: the disk's own refusal, no
+        /// stand-in, and the file it holds is written into instead.
+        #[test]
+        fn an_ini_another_program_has_open_is_written_into() {
+            use std::os::windows::fs::OpenOptionsExt;
+            const READ_AND_WRITE_BUT_NOT_DELETE: u32 = 1 | 2;
+            let folder = tempfile_dir();
+            let ini = folder.join(INI_NAME);
+            let theirs = "[.ShellClassInfo]\r\nInfoTip=hi\r\n";
+            std::fs::write(&ini, theirs).unwrap();
+            let held = std::fs::OpenOptions::new()
+                .read(true)
+                .share_mode(READ_AND_WRITE_BUT_NOT_DELETE)
+                .open(&ini)
+                .unwrap();
+            assert!(
+                crate::apply::paths::write_atomic(&ini, b"x").is_err(),
+                "it can't be replaced"
+            );
+
+            apply(&folder, ICO, Show::Later).unwrap();
+            assert!(has_custom_icon(&folder));
+            revert(&folder).unwrap();
+            drop(held);
+            assert_eq!(std::fs::read_to_string(&ini).unwrap(), theirs);
+            assert_eq!(left_in(&folder).0, [INI_NAME], "no temp file is left");
+            set_attributes(&ini, FILE_ATTRIBUTE_NORMAL).unwrap();
+        }
+
+        /// Without either mark Explorer never reads the ini, so an apply that can't set one has not
+        /// worked, and takes its files back. With one there already it has.
+        #[test]
+        fn a_folder_that_cant_be_marked_is_only_skinned_if_it_is_marked_already() {
+            for marked in [false, true] {
+                let folder = tempfile_dir();
+                if marked {
+                    set_attributes(&folder, FILE_ATTRIBUTE_READONLY).unwrap();
+                }
+                let before = left_in(&folder);
+                // Everyone, by its SID: its name is in the system's language.
+                let denied = std::process::Command::new("icacls")
+                    .arg(&*folder)
+                    .args(["/deny", "*S-1-1-0:(WA)"])
+                    .output()
+                    .unwrap();
+                assert!(denied.status.success(), "{denied:?}");
+                assert!(
+                    set_attributes(&folder, MARKS).is_err(),
+                    "it can't be marked"
+                );
+
+                let applied = apply(&folder, ICO, Show::Later);
+                if marked {
+                    applied.unwrap();
+                    assert!(has_custom_icon(&folder));
+                    revert(&folder).unwrap();
+                } else {
+                    let e = applied.unwrap_err();
+                    assert!(matches!(e, ApplyError::Mark(_)), "{e:?}");
+                }
+                assert_eq!(left_in(&folder), before, "marked: {marked}");
             }
         }
 

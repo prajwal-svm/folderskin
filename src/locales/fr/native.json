@@ -12,6 +12,10 @@
     "system": "ce dossier appartient au système d'exploitation ou à une app. Choisissez un de vos propres dossiers",
     "notFolder": "{{path}} n'est pas un dossier",
     "macosRefused": "macOS a refusé de changer l'icône de ce dossier (est-il accessible en écriture ?)",
+    "iconFile": "impossible de modifier le fichier d'icône du dossier : {{reason}}",
+    "folderFile": "impossible de modifier le fichier {{file}} du dossier : {{reason}}",
+    "mark": "impossible de marquer le dossier comme ayant sa propre icône : {{reason}}",
+    "noFolderIcons": "ce disque ne peut pas afficher l'icône propre à un dossier. S'il s'agit de Google Drive, choisissez la mise en miroir des fichiers (Mirror files) au lieu du streaming (Stream files) dans ses paramètres, ce qui garde vos dossiers sur cet ordinateur",
     "unsupported": "les icônes de dossier personnalisées ne sont pas prises en charge sur ce système",
     "pathGone": "ce chemin n'existe plus"
   },

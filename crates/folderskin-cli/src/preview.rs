@@ -169,6 +169,8 @@ pub fn apply_error(folder: &Path, e: ApplyError) -> CliError {
             let fix = if why.contains("UTF-") {
                 "Save its desktop.ini as UTF-8 or UTF-16 (in Notepad: Save as, then Encoding), \
                  then run the command again."
+            } else if why.contains("Mirror files") {
+                "Pick a folder on a disk of this computer instead."
             } else {
                 "Pick one of your own folders instead, such as one inside Documents."
             };
@@ -179,7 +181,27 @@ pub fn apply_error(folder: &Path, e: ApplyError) -> CliError {
             )
             .fix(fix)
         }
-        ApplyError::Io(io) => CliError::io("change the folder's icon", folder, &io),
+        // A step in a folder that is there, so "isn't there" would be wrong: the step says itself.
+        ApplyError::IconFile(ref io) | ApplyError::FolderFile(_, ref io) | ApplyError::Mark(ref io)
+            if !matches!(
+                io.kind(),
+                std::io::ErrorKind::PermissionDenied | std::io::ErrorKind::StorageFull
+            ) =>
+        {
+            CliError::environment(
+                "apply_failed",
+                "The folder's icon wasn't changed.",
+                crate::tools::sentence_about(&e.to_string(), &[folder]),
+            )
+            .fix(
+                "Try again. If the folder is on a network drive that keeps refusing, pick one on a \
+                 disk of this computer.",
+            )
+        }
+        ApplyError::Io(io)
+        | ApplyError::IconFile(io)
+        | ApplyError::FolderFile(_, io)
+        | ApplyError::Mark(io) => CliError::io("change the folder's icon", folder, &io),
         ApplyError::Platform(why) => {
             CliError::environment("apply_failed", "The system didn't take the new icon.", why)
                 .fix("Try again; if it keeps happening, apply it from the app, which says more.")
@@ -241,6 +263,17 @@ mod tests {
         );
         assert!(e.why.starts_with("This is your home folder"), "{e:?}");
         assert_eq!(e.fix.len(), 1, "{e:?}");
+    }
+
+    #[test]
+    fn a_step_the_drive_refused_is_not_a_missing_folder() {
+        let folder = Path::new(r"Z:\Shared\Documents");
+        let not_found = || std::io::Error::from(std::io::ErrorKind::NotFound);
+        let e = apply_error(folder, ApplyError::FolderFile("desktop.ini", not_found()));
+        assert_eq!(e.code, "apply_failed");
+        assert!(e.why.contains("folder's desktop.ini"), "{e:?}");
+        let full = std::io::Error::from(std::io::ErrorKind::StorageFull);
+        assert_eq!(apply_error(folder, ApplyError::IconFile(full)).code, "io");
     }
 
     #[test]

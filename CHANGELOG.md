@@ -14,6 +14,22 @@ All notable changes to FolderSkin are recorded here. The format follows
   certificate that could take 1 GiB of memory to unpack, and trust in certificates that are no
   longer trusted. FolderSkin is on Tauri 2.12.
 
+### Fixed
+
+- **Google Drive's streamed drive (Windows).** Applying a skin to a folder on it stopped with "The
+  system cannot find the file specified", and left files behind that kept the folder from being
+  deleted ([#73](https://github.com/prajwal-svm/folderskin/issues/73)). That drive can't show a
+  folder's own icon, whichever program sets it. FolderSkin now finds that out before it writes
+  anything, and says so, with the Google Drive setting that keeps your folders on your computer.
+- **A folder whose `desktop.ini` another program has open (Windows)**, such as a sync client, takes
+  a skin.
+- **A skin that can't go on says why, and leaves nothing behind (Windows and Linux).** The message
+  names the step that failed, where a run over subfolders used to say the folder "isn't there any
+  more", and the folder is put back as it was. On Linux a failed apply could leave
+  `.folderskin.png` behind, and the folder then passed for a skinned one. A Windows drive that only
+  refuses to hide FolderSkin's files takes the skin, and so does a Linux mount that can't rename one
+  file over another.
+
 ## 0.1.14 - 2026-09-30
 
 ### Added

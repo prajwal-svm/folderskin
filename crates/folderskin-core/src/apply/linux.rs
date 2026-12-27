@@ -210,7 +210,7 @@ mod imp {
         directory_file_contents, directory_file_with_icon, directory_file_without_ours, is_ours,
         would_revert, DIRECTORY_NAME, PNG_NAME,
     };
-    use crate::apply::paths::{read_text_if_present, write_atomic};
+    use crate::apply::paths::{failed, read_text_if_present, remove, write_over};
     use crate::apply::ApplyError;
     use std::path::{Path, PathBuf};
     use std::process::{Command, Stdio};
@@ -220,20 +220,47 @@ mod imp {
 
     /// Writes the PNG (the [`prepare`](super::prepare)d bytes) and `.directory`, then sets the
     /// GIO attribute if `gio` is installed.
+    ///
+    /// A `.directory` that can't be read as text is refused before anything in the folder changes,
+    /// and an apply that fails part-way puts back the PNG that was there, or takes its own away:
+    /// a PNG left on its own would pass for a skin.
     pub fn apply(folder: &Path, png: &[u8]) -> Result<(), ApplyError> {
         let png_path = folder.join(PNG_NAME);
-        write_atomic(&png_path, png)?;
-
         let entry_path = folder.join(DIRECTORY_NAME);
         let contents = match read_text_if_present(&entry_path)? {
             // Somebody else's file: edit their Icon= in place instead of replacing the file.
             Some(existing) if !is_ours(&existing) => directory_file_with_icon(&existing, &png_path),
             _ => directory_file_contents(&png_path),
         };
-        write_atomic(&entry_path, contents.as_bytes())?;
+
+        let png_before = std::fs::read(&png_path);
+        let written = write_over(&png_path, png)
+            .map_err(|e| failed(folder, e, ApplyError::IconFile))
+            .and_then(|()| {
+                write_over(&entry_path, contents.as_bytes())
+                    .map_err(|e| failed(folder, e, entry_step))
+            });
+        if let Err(e) = written {
+            match png_before {
+                Ok(before) => {
+                    let _ = write_over(&png_path, &before);
+                }
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+                    let _ = remove(&png_path);
+                }
+                // One that's there and can't be read isn't known to be ours to touch.
+                Err(_) => {}
+            }
+            return Err(e);
+        }
 
         set_gio_icon(folder, &png_path);
         Ok(())
+    }
+
+    /// A failure to change the `.directory`, as the step it is.
+    fn entry_step(e: std::io::Error) -> ApplyError {
+        ApplyError::FolderFile(DIRECTORY_NAME, e)
     }
 
     /// True when the folder wears an icon `revert` would take off: FolderSkin's files, or a GIO
@@ -269,25 +296,19 @@ mod imp {
     pub fn revert(folder: &Path) -> Result<(), ApplyError> {
         let entry_path = folder.join(DIRECTORY_NAME);
         if let Some(existing) = read_text_if_present(&entry_path)? {
-            if is_ours(&existing) {
-                std::fs::remove_file(&entry_path)?;
+            let left = if is_ours(&existing) {
+                None
             } else {
-                match directory_file_without_ours(&existing) {
-                    None => std::fs::remove_file(&entry_path)?,
-                    Some(left) if left != existing => {
-                        write_atomic(&entry_path, left.as_bytes())?;
-                    }
-                    Some(_) => {}
-                }
+                directory_file_without_ours(&existing)
+            };
+            match left {
+                None => remove(&entry_path),
+                Some(left) if left != existing => write_over(&entry_path, left.as_bytes()),
+                Some(_) => Ok(()),
             }
+            .map_err(|e| failed(folder, e, entry_step))?;
         }
-
-        let png_path = folder.join(PNG_NAME);
-        match std::fs::remove_file(&png_path) {
-            Ok(()) => {}
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
-            Err(e) => return Err(e.into()),
-        }
+        remove(&folder.join(PNG_NAME)).map_err(|e| failed(folder, e, ApplyError::IconFile))?;
 
         unset_gio_icon(folder);
         Ok(())
@@ -360,5 +381,99 @@ mod imp {
                     .map(|m| m.is_file() && m.permissions().mode() & 0o111 != 0)
                     .unwrap_or(false)
             })
+    }
+
+    #[cfg(test)]
+    mod tests {
+        use super::*;
+        use crate::apply::paths::virtual_drive::{with, Drive};
+        use crate::apply::tempfile_dir;
+        use std::os::unix::fs::PermissionsExt;
+
+        /// Every file in `folder` with what's in it.
+        fn left_in(folder: &Path) -> Vec<(String, Vec<u8>)> {
+            let mut files: Vec<_> = std::fs::read_dir(folder)
+                .unwrap()
+                .map(|e| e.unwrap())
+                .map(|e| {
+                    let name = e.file_name().to_string_lossy().into_owned();
+                    (name, std::fs::read(e.path()).unwrap())
+                })
+                .collect();
+            files.sort();
+            files
+        }
+
+        /// A mount with no renaming over a file, and one that won't have `.directory` at all: the
+        /// first takes the skin, and the second says so and is left as it was, whether the folder
+        /// was plain, had a `.directory` of its own or wore another skin.
+        #[test]
+        fn a_mount_that_wont_replace_a_file_is_written_into_or_left_as_it_was() {
+            let theirs = "[Desktop Entry]\nName=Pics\n";
+            for (own, skinned) in [(None, false), (Some(theirs), false), (None, true)] {
+                let folder = tempfile_dir();
+                if let Some(own) = own {
+                    std::fs::write(folder.join(DIRECTORY_NAME), own).unwrap();
+                }
+                if skinned {
+                    apply(&folder, b"the first skin").unwrap();
+                }
+                let before = left_in(&folder);
+
+                let e = with(Drive::CantWrite(5), || apply(&folder, b"a skin")).unwrap_err();
+                assert!(matches!(e, ApplyError::FolderFile(DIRECTORY_NAME, _)));
+                assert!(e.to_string().contains("folder's .directory: "), "{e}");
+                assert_eq!(left_in(&folder), before);
+
+                with(Drive::CantReplace(5), || apply(&folder, b"a skin")).unwrap();
+                assert!(has_custom_icon(&folder));
+                assert_eq!(std::fs::read(folder.join(PNG_NAME)).unwrap(), b"a skin");
+                with(Drive::CantReplace(5), || revert(&folder)).unwrap();
+                let left = left_in(&folder);
+                match own {
+                    Some(own) => assert_eq!(left, [(DIRECTORY_NAME.into(), own.into())]),
+                    None => assert!(left.is_empty(), "{left:?}"),
+                }
+            }
+        }
+
+        #[test]
+        fn a_directory_file_it_wont_rewrite_is_refused_before_anything_changes() {
+            let folder = tempfile_dir();
+            // Latin-1, not UTF-8.
+            std::fs::write(
+                folder.join(DIRECTORY_NAME),
+                b"[Desktop Entry]\nName=caf\xe9\n",
+            )
+            .unwrap();
+            let before = left_in(&folder);
+            let e = apply(&folder, b"a skin").unwrap_err();
+            assert!(matches!(e, ApplyError::Refused(_)), "{e:?}");
+            assert_eq!(left_in(&folder), before);
+            assert!(!folder.join(PNG_NAME).exists());
+        }
+
+        /// The disk's own refusal, no stand-in: a folder nothing can be written in.
+        #[test]
+        fn a_folder_that_cant_be_written_in_says_so_and_is_left_alone() {
+            let folder = tempfile_dir();
+            let mode =
+                |m| std::fs::set_permissions(&*folder, PermissionsExt::from_mode(m)).unwrap();
+            mode(0o555);
+            // Root may write anywhere, so there's nothing to see as root.
+            if std::fs::write(folder.join("x"), b"x").is_ok() {
+                mode(0o755);
+                return;
+            }
+            let applied = apply(&folder, b"a skin");
+            mode(0o755);
+            match applied {
+                Err(ApplyError::IconFile(e)) => {
+                    assert_eq!(e.kind(), std::io::ErrorKind::PermissionDenied)
+                }
+                other => panic!("{other:?}"),
+            }
+            assert!(left_in(&folder).is_empty());
+        }
     }
 }
