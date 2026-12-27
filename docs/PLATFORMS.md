@@ -112,6 +112,30 @@ Revert still recognises the fixed `folderskin.ico` that versions up to 0.1.1 wro
 skinned by an older FolderSkin comes clean. Nothing else is claimed: a file is FolderSkin's only
 if it is exactly `folderskin.ico` or `folderskin-` followed by sixteen hex digits and `.ico`.
 
+#### Google Drive's streamed drive
+
+No folder on it can wear a skin, or any icon of its own. Set to **Stream files**, Google Drive is a
+virtual drive (`G:` as a rule). Measured on version 135, after
+[issue 73](https://github.com/prajwal-svm/folderskin/issues/73):
+
+- It says yes to the read-only and the system attribute on a folder and keeps neither, and without
+  one of them Explorer never reads the folder's `desktop.ini`. It keeps only the hidden one.
+- A `desktop.ini` written straight into a folder reads back as Google Drive's own, which names an
+  icon in `GoogleDriveFS.exe`. The same goes for one that Windows' own call for setting a folder's
+  icon, `SHGetSetFolderCustomSettings`, writes.
+- One renamed into place, which is how FolderSkin writes it, is taken and then isn't there. What is
+  left is a `desktop.ini` that is listed and can't be opened, moved or deleted, so the folder can't
+  be deleted either, in Explorer or out of it. Restarting Google Drive doesn't clear it.
+
+Versions up to 0.1.14 ran into the last one: the apply stopped with "The system cannot find the file
+specified" as it went to hide the file, and left that behind, with a hidden `folderskin-<hash>.ico`.
+So an apply now puts the attributes on first, looks whether they stayed, and takes them off again
+until the files are written. On a drive that drops both it writes nothing and says why. It asks what
+the drive does rather than what it's called, so any other drive like it is refused as well.
+
+**Mirror files**, in Google Drive's settings, keeps My Drive in an ordinary folder on your disk. That
+one hasn't been measured.
+
 #### Telling Explorer, so the folder changes on screen
 
 Three things are needed. Each was confirmed on its own, by applying a skin to a folder that was
@@ -184,6 +208,10 @@ There is no single standard, so FolderSkin writes both mechanisms:
 FolderSkin still writes `.directory` and `.folderskin.png` and the GNOME family keeps the
 default icon until `gio` is available.
 
+The two files are replaced whole, or written into on a mount that can't rename one file over
+another. A `.directory` that isn't UTF-8 is refused before anything is written, and an apply that
+fails part-way puts back what was there.
+
 `Icon=` must be an absolute path, so a skinned folder that is moved or renamed loses its
 icon. Apply again after moving it.
 
@@ -248,8 +276,10 @@ it is only FolderSkin's own files, as always. Cloud-synced trees sync every fold
   disk. FolderSkin still writes the files, so the icon appears if you later switch to a
   manager that honours them.
 - **Network and read-only volumes.** SMB, NFS and read-only mounts often refuse the
-  attribute or the hidden flag. The failure surfaces in the drop zone with the reason from
-  the OS.
+  attribute a folder needs. The failure surfaces in the drop zone with the reason from
+  the OS. One that refuses only the hidden flag takes the skin, with its two files in view.
+- **Google Drive set to stream files, on Windows.** Its drive can't show a folder's own icon,
+  whoever sets it, so a skin is refused before anything is written ([above](#google-drives-streamed-drive)).
 - **Folders inside an app bundle or a system directory.** Refused before anything is written:
   `/System`, `/Library`, `/usr`, `/bin`, `/sbin`, `/etc`, `/var`, anything inside a `.app`
   bundle, and on Windows the `Windows`, `Program Files` and `ProgramData` trees. Your home

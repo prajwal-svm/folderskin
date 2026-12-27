@@ -188,6 +188,97 @@ static SEQ: AtomicU64 = AtomicU64::new(0);
 /// before the rename so a crash leaves either the old file or the whole new one — never a
 /// half-written `desktop.ini`, which Explorer would happily act on.
 pub fn write_atomic(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
+    let tmp = write_beside(path, bytes)?;
+    rename_over(&tmp, path).inspect_err(|_| {
+        let _ = std::fs::remove_file(&tmp);
+    })
+}
+
+/// [`write_atomic`], and where the finished file can't be put in `path`'s place, straight into
+/// `path` instead.
+///
+/// For the files in a user's folder. Windows won't replace a `desktop.ini` another program is
+/// reading, such as a sync client, and will let it be written into, which is how its own INI
+/// routines change one. A folder on Linux may be on a mount that has no renaming over a file.
+///
+/// Only a rename that fails comes to that: a disk that is full or a folder that can't be written
+/// to fails before it, with what is there untouched. A write that then fails part-way puts back
+/// what was there. The error is the rename's.
+pub fn write_over(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
+    let tmp = write_beside(path, bytes)?;
+    rename_over(&tmp, path).or_else(|e| {
+        let _ = std::fs::remove_file(&tmp);
+        write_in_place(path, bytes).map_err(|_| e)
+    })
+}
+
+/// `e` as the `step` of a change to `folder` it stopped, or as it came when the folder itself has
+/// gone, which is then what is wrong.
+#[cfg(any(target_os = "windows", target_os = "linux"))]
+pub(super) fn failed(
+    folder: &Path,
+    e: std::io::Error,
+    step: impl FnOnce(std::io::Error) -> ApplyError,
+) -> ApplyError {
+    if folder.is_dir() {
+        step(e)
+    } else {
+        ApplyError::Io(e)
+    }
+}
+
+/// Deletes `path`, which may have gone already.
+#[cfg(any(target_os = "windows", target_os = "linux"))]
+pub(super) fn remove(path: &Path) -> std::io::Result<()> {
+    match std::fs::remove_file(path) {
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
+        done => done,
+    }
+}
+
+/// Writes `bytes` into `path` itself, made if it isn't there. What was there comes back if that
+/// fails, so a file that can't be read first isn't written to.
+fn write_in_place(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
+    use std::io::{ErrorKind, Seek, Write};
+
+    #[cfg(test)]
+    if let Some(e) = virtual_drive::write_in_place(path) {
+        return Err(e);
+    }
+    let before = match std::fs::read(path) {
+        Ok(before) => Some(before),
+        Err(e) if e.kind() == ErrorKind::NotFound => None,
+        Err(e) => return Err(e),
+    };
+    // Not truncated as it's opened: until the first byte is written, nothing has changed.
+    let mut file = std::fs::OpenOptions::new()
+        .write(true)
+        .create(true)
+        .truncate(false)
+        .open(path)?;
+    let mut fill = |bytes: &[u8]| -> std::io::Result<()> {
+        file.rewind()?;
+        file.write_all(bytes)?;
+        file.set_len(bytes.len() as u64)?;
+        file.sync_all()
+    };
+    let Err(e) = fill(bytes) else {
+        return Ok(());
+    };
+    match before {
+        Some(before) => {
+            let _ = fill(&before);
+        }
+        None => {
+            drop(file);
+            let _ = std::fs::remove_file(path);
+        }
+    }
+    Err(e)
+}
+
+/// Writes `bytes` to a new temp file beside `path`, flushed, and answers with where it is.
+fn write_beside(path: &Path, bytes: &[u8]) -> std::io::Result<PathBuf> {
     use std::io::Write;
 
     let dir = path.parent().unwrap_or_else(|| Path::new("."));
@@ -210,11 +301,16 @@ pub fn write_atomic(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
         let _ = std::fs::remove_file(&tmp);
         return Err(e);
     }
-    if let Err(e) = std::fs::rename(&tmp, path) {
-        let _ = std::fs::remove_file(&tmp);
-        return Err(e);
+    Ok(tmp)
+}
+
+/// Puts the finished `tmp` where `path` is.
+fn rename_over(tmp: &Path, path: &Path) -> std::io::Result<()> {
+    #[cfg(test)]
+    if let Some(answer) = virtual_drive::rename_over(tmp, path) {
+        return answer;
     }
-    Ok(())
+    std::fs::rename(tmp, path)
 }
 
 /// Reads a text file that may not exist. `Ok(None)` means "no such file".
@@ -234,5 +330,67 @@ pub fn read_text_if_present(path: &Path) -> Result<Option<String>, ApplyError> {
             "{} is not UTF-8 text, so FolderSkin will not rewrite it",
             path.display()
         ))),
+    }
+}
+
+/// Stands in for drives that don't do what a disk does, for the tests on this thread.
+#[cfg(test)]
+pub(crate) mod virtual_drive {
+    use std::cell::Cell;
+    use std::path::Path;
+
+    #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+    pub enum Drive {
+        /// Turns down a file renamed over a `desktop.ini` or a `.directory` with this error code.
+        /// It can be written into.
+        CantReplace(i32),
+        /// Turns down both with this error code.
+        CantWrite(i32),
+        /// Says a file renamed over one is in its place, and it isn't there.
+        Loses,
+        /// Google Drive's streamed drive as measured (docs/PLATFORMS.md): [`Drive::Loses`], and
+        /// it says a folder is marked read-only and system when it isn't.
+        #[cfg(windows)]
+        Google,
+    }
+
+    thread_local! {
+        static DRIVE: Cell<Option<Drive>> = const { Cell::new(None) };
+    }
+
+    /// Runs `work` as if its folders were on `drive`.
+    pub fn with<T>(drive: Drive, work: impl FnOnce() -> T) -> T {
+        DRIVE.set(Some(drive));
+        let done = work();
+        DRIVE.set(None);
+        done
+    }
+
+    /// Whether the drive drops the marks it's asked to put on a folder.
+    #[cfg(windows)]
+    pub fn drops_marks() -> bool {
+        DRIVE.get() == Some(Drive::Google)
+    }
+
+    fn does_with(path: &Path) -> Option<Drive> {
+        DRIVE
+            .get()
+            .filter(|_| path.ends_with("desktop.ini") || path.ends_with(".directory"))
+    }
+
+    pub(super) fn rename_over(tmp: &Path, path: &Path) -> Option<std::io::Result<()>> {
+        Some(match does_with(path)? {
+            Drive::CantReplace(code) | Drive::CantWrite(code) => {
+                Err(std::io::Error::from_raw_os_error(code))
+            }
+            _ => std::fs::remove_file(tmp),
+        })
+    }
+
+    pub(super) fn write_in_place(path: &Path) -> Option<std::io::Error> {
+        match does_with(path)? {
+            Drive::CantWrite(code) => Some(std::io::Error::from_raw_os_error(code)),
+            _ => None,
+        }
     }
 }

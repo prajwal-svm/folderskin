@@ -12,6 +12,10 @@
     "system": "esa carpeta pertenece al sistema operativo o a una app. Elige una de tus carpetas",
     "notFolder": "{{path}} no es una carpeta",
     "macosRefused": "macOS no permitió cambiar el icono de esta carpeta (¿se puede escribir en ella?)",
+    "iconFile": "no se pudo cambiar el archivo del icono de la carpeta: {{reason}}",
+    "folderFile": "no se pudo cambiar el archivo {{file}} de la carpeta: {{reason}}",
+    "mark": "no se pudo marcar la carpeta como una con icono propio: {{reason}}",
+    "noFolderIcons": "esta unidad no puede mostrar el icono propio de una carpeta. Si es Google Drive, elige en sus ajustes duplicar los archivos (Mirror files) en lugar de transmitirlos (Stream files), así tus carpetas se guardan en este ordenador",
     "unsupported": "este sistema operativo no admite iconos de carpeta personalizados",
     "pathGone": "esa ruta ya no existe"
   },

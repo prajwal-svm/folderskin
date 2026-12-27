@@ -12,6 +12,10 @@
     "system": "这个文件夹属于操作系统或某个应用。请选一个你自己的文件夹",
     "notFolder": "{{path}} 不是文件夹",
     "macosRefused": "macOS 拒绝修改这个文件夹的图标（它是否可写？）",
+    "iconFile": "无法更改文件夹的图标文件：{{reason}}",
+    "folderFile": "无法更改文件夹的 {{file}}：{{reason}}",
+    "mark": "无法将文件夹标记为拥有自己的图标：{{reason}}",
+    "noFolderIcons": "此驱动器无法显示文件夹自己的图标。如果是 Google 云端硬盘，请在其设置中选择“镜像文件”（Mirror files）而不是“流式传输文件”（Stream files），这样文件夹会保存在这台电脑上",
     "unsupported": "这个操作系统不支持自定义文件夹图标",
     "pathGone": "这个路径已经不存在了"
   },

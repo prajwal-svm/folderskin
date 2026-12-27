@@ -510,7 +510,12 @@ impl Throttle {
 /// name.
 pub(crate) fn reason(error: &ApplyError) -> String {
     match error {
-        ApplyError::Io(e) => io_reason(e),
+        ApplyError::Io(e) if e.kind() == std::io::ErrorKind::NotFound => GONE.into(),
+        // A step in a folder that is there: a file it couldn't find is the step's, not the folder.
+        ApplyError::Io(e)
+        | ApplyError::IconFile(e)
+        | ApplyError::FolderFile(_, e)
+        | ApplyError::Mark(e) => io_reason(e).unwrap_or_else(|| error.to_string()),
         // The folder was checked as it was reached, and wasn't a folder by then.
         ApplyError::NotADirectory(path) if path.symlink_metadata().is_err() => GONE.into(),
         ApplyError::NotADirectory(_) => "it isn't a folder any more".into(),
@@ -518,18 +523,19 @@ pub(crate) fn reason(error: &ApplyError) -> String {
     }
 }
 
-/// [`reason`] for an I/O error: the common ones in words, anything else as the OS put it.
-fn io_reason(e: &std::io::Error) -> String {
+/// [`reason`] for the common I/O errors, in words. `None` for the rest, which are said as the OS
+/// put them.
+fn io_reason(e: &std::io::Error) -> Option<String> {
     use std::io::ErrorKind;
-    match e.kind() {
-        ErrorKind::PermissionDenied => "you don't have permission to change it".into(),
-        ErrorKind::NotFound => GONE.into(),
-        ErrorKind::ReadOnlyFilesystem => READ_ONLY.into(),
-        ErrorKind::StorageFull | ErrorKind::QuotaExceeded => "its disk is full".into(),
+    let words = match e.kind() {
+        ErrorKind::PermissionDenied => "you don't have permission to change it",
+        ErrorKind::ReadOnlyFilesystem => READ_ONLY,
+        ErrorKind::StorageFull | ErrorKind::QuotaExceeded => "its disk is full",
         #[cfg(unix)]
-        _ if e.raw_os_error() == Some(EROFS) => READ_ONLY.into(),
-        _ => e.to_string(),
-    }
+        _ if e.raw_os_error() == Some(EROFS) => READ_ONLY,
+        _ => return None,
+    };
+    Some(words.into())
 }
 
 /// A folder's name as the user knows it: the last part of its path, or the whole path for a
@@ -656,6 +662,11 @@ pub(crate) mod tests {
         );
         let other = Error::other("the disk made a noise");
         assert_eq!(reason(&ApplyError::Io(other)), "the disk made a noise");
+        // One step's trouble in a folder that is still there: what it was, not that it's gone.
+        let ini =
+            |kind: ErrorKind| reason(&ApplyError::FolderFile("desktop.ini", Error::from(kind)));
+        assert!(ini(ErrorKind::NotFound).starts_with("couldn't change the folder's desktop.ini: "));
+        assert_eq!(ini(ErrorKind::StorageFull), "its disk is full");
         let refused = "this is your home folder. Pick a folder inside it instead";
         assert_eq!(reason(&ApplyError::Refused(refused.into())), refused);
         let platform = "macOS refused to change this folder's icon (is it writable?)";

@@ -40,6 +40,15 @@ pub enum ApplyError {
     Refused(String),
     #[error("{0}")]
     Io(#[from] std::io::Error),
+    /// The icon file couldn't be written into the folder, or taken out of it.
+    #[error("couldn't change the folder's icon file: {0}")]
+    IconFile(std::io::Error),
+    /// Nor the file that names it to the file manager: `desktop.ini` or `.directory`.
+    #[error("couldn't change the folder's {0}: {1}")]
+    FolderFile(&'static str, std::io::Error),
+    /// The folder couldn't be given the attributes that make Explorer read its `desktop.ini`.
+    #[error("couldn't mark the folder as one with its own icon: {0}")]
+    Mark(std::io::Error),
     #[error("{0}")]
     Platform(String),
 }
@@ -973,6 +982,46 @@ mod tests {
             .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
             .collect();
         assert_eq!(names, vec!["desktop.ini".to_string()]);
+    }
+
+    /// Where the finished file can't be put in place it's written into, whether there was one
+    /// before or not, and no temp file is left. `desktop.ini` is the name the stand-in goes by.
+    #[test]
+    fn write_over_writes_into_a_file_that_cant_be_replaced() {
+        use paths::virtual_drive::{with, Drive};
+        for before in [None, Some("a longer text than the one that replaces it")] {
+            let tmp = tempfile_dir();
+            let target = tmp.join("desktop.ini");
+            if let Some(before) = before {
+                std::fs::write(&target, before).unwrap();
+            }
+            with(Drive::CantReplace(5), || {
+                assert!(paths::write_atomic(&target, b"new").is_err());
+                assert_eq!(std::fs::read_to_string(&target).ok().as_deref(), before);
+                paths::write_over(&target, b"new").unwrap();
+            });
+            assert_eq!(std::fs::read(&target).unwrap(), b"new");
+            assert_eq!(std::fs::read_dir(&*tmp).unwrap().count(), 1);
+        }
+    }
+
+    #[test]
+    fn write_over_leaves_the_file_alone_when_it_cant_write_it_either() {
+        use paths::virtual_drive::{with, Drive};
+        let tmp = tempfile_dir();
+        let target = tmp.join("desktop.ini");
+        std::fs::write(&target, b"theirs").unwrap();
+        let e = with(Drive::CantWrite(5), || paths::write_over(&target, b"new")).unwrap_err();
+        assert_eq!(e.raw_os_error(), Some(5));
+        assert_eq!(std::fs::read(&target).unwrap(), b"theirs");
+        // A drive that says it took the file is believed here; the Windows writer reads it back.
+        let gone = tmp.join("inside");
+        std::fs::create_dir(&gone).unwrap();
+        with(Drive::Loses, || {
+            paths::write_over(&gone.join("desktop.ini"), b"new")
+        })
+        .unwrap();
+        assert_eq!(std::fs::read_dir(&gone).unwrap().count(), 0);
     }
 
     #[test]
