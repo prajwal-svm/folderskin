@@ -266,7 +266,7 @@ pub fn in_memory(
 /// A catalog of `packs` and the official `collection` as the bytes of a SQLite file, compacted.
 /// The same packs and collection make the same bytes every time.
 pub fn to_bytes(packs: &[PackRecord], collection: &[CollectionRecord]) -> Result<Vec<u8>, String> {
-    let conn = in_memory(packs, collection)?;
+    let mut conn = in_memory(packs, collection)?;
     conn.execute_batch("VACUUM;")
         .map_err(|e| format!("couldn't compact the catalog: {e}"))?;
     let data = conn

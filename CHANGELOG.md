@@ -13,6 +13,9 @@ All notable changes to FolderSkin are recorded here. The format follows
   published flaws: a downgrade of later connections, TLS secrets shown in debug output, a
   certificate that could take 1 GiB of memory to unpack, and trust in certificates that are no
   longer trusted. FolderSkin is on Tauri 2.12.
+- **Published flaws in four libraries.** SQLite 3.54.1, `url` 2.5.9, `serde_json` 1.0.157 and
+  `cookie` 0.18.4 fix memory that a crafted database could expose, crashes on deeply nested input,
+  and cookie nonces that could repeat.
 
 ### Fixed
 
